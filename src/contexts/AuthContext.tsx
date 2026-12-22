@@ -4,9 +4,18 @@ import type { Session as SupabaseSession, User as SupabaseAuthUser } from '@supa
 import { supabase } from '../config/supabase';
 import { User } from '../types';
 
+interface GoogleAuthUserData {
+  id: string;
+  email: string;
+  name?: string;
+  role?: User['role'];
+  profileImage?: string;
+}
+
 interface AuthContextType {
   user: User | null;
   login: (email: string, password: string) => Promise<void>;
+  loginWithGoogle: (userData: GoogleAuthUserData, token: string) => Promise<void>;
   signup: (userData: SignupData) => Promise<{ success: boolean; message: string }>;
   logout: () => Promise<void>;
   loading: boolean;
@@ -24,6 +33,7 @@ export const AuthContext = createContext<AuthContextType>(
   Object.freeze({
     user: null,
     login: async () => {},
+    loginWithGoogle: async () => {},
     signup: async () => ({ success: false, message: '' }),
     logout: async () => {},
     loading: true,
@@ -342,6 +352,35 @@ export function AuthProvider({ children }: AuthProviderProps) {
     [cacheSessionToken, syncProfile]
   );
 
+  const loginWithGoogle = useCallback(
+    async (userData: GoogleAuthUserData, token: string) => {
+      const resolvedRole = userData.role ?? 'admin';
+
+      if (!ALLOWED_ADMIN_ROLES.includes(resolvedRole)) {
+        console.warn('[Auth] Blocked Google sign-in for disallowed role:', resolvedRole);
+        throw new Error('Access restricted: only admin accounts may sign in.');
+      }
+
+      const normalizedUser: User = {
+        id: userData.id,
+        email: userData.email,
+        name: userData.name || userData.email.split('@')[0] || 'Admin User',
+        role: resolvedRole,
+        userType: resolvedRole,
+        status: 'active',
+        profileImage: userData.profileImage,
+        createdAt: new Date().toISOString(),
+        lastLogin: new Date().toISOString(),
+        permissions: [],
+      };
+
+      await cacheAuthToken(token);
+      setUser(normalizedUser);
+      await cacheUser(normalizedUser);
+    },
+    [cacheAuthToken, cacheUser]
+  );
+
   const signup = useCallback(
     async (userData: SignupData) => {
       const normalizedEmail = normalizeEmail(userData.email);
@@ -373,6 +412,10 @@ export function AuthProvider({ children }: AuthProviderProps) {
               ? 'You recently requested a verification link. Please wait a couple of minutes and check your inbox.'
               : 'If you have not confirmed the address yet, please locate the original verification email in your inbox or request a new one later.';
             throw new Error(`An account with this email already exists. ${followUpMessage}`);
+          }
+
+          if (lowerMessage.includes('password should be at least')) {
+            throw new Error('Password is too weak. Use at least 12 characters.');
           }
         }
 
@@ -445,11 +488,12 @@ export function AuthProvider({ children }: AuthProviderProps) {
     () => ({
       user,
       login,
+      loginWithGoogle,
       signup,
       logout,
       loading,
     }),
-    [loading, login, logout, signup, user]
+    [loading, login, loginWithGoogle, logout, signup, user]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

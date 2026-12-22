@@ -75,8 +75,8 @@ export default function AdminSignupScreen({navigation}: AdminSignupScreenProps) 
       return;
     }
 
-    if (formData.password.length < 8) {
-      Alert.alert('Error', 'Password must be at least 8 characters long');
+    if (formData.password.length < 12) {
+      Alert.alert('Error', 'Password must be at least 12 characters long');
       return;
     }
 

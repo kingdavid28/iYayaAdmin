@@ -25,7 +25,7 @@ export default function LoginScreen({navigation}: LoginScreenProps) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
-  const {login} = useContext(AuthContext);
+  const {login, loginWithGoogle} = useContext(AuthContext);
   const {request, response, promptAsync} = useGoogleAuth();
 
   useEffect(() => {
@@ -35,11 +35,20 @@ export default function LoginScreen({navigation}: LoginScreenProps) {
   }, [response]);
 
   const handleGoogleResponse = async () => {
+    // User cancelled or dismissed the Google prompt — nothing to do
+    if (response?.type === 'cancel' || response?.type === 'dismiss') {
+      return;
+    }
+
     setLoading(true);
     try {
-      await googleAuthService.processAuthResponse(response);
+      const result = await googleAuthService.processAuthResponse(response);
+      if (result) {
+        await loginWithGoogle(result.user, result.token);
+      }
     } catch (error: any) {
-      Alert.alert('Error', 'Google sign-in failed. Please try again.');
+      const message = typeof error?.message === 'string' ? error.message : 'Google sign-in failed. Please try again.';
+      Alert.alert('Google Sign-In Failed', message);
     } finally {
       setLoading(false);
     }
