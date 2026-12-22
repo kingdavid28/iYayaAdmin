@@ -1,6 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createClient } from '@supabase/supabase-js';
 import Constants from 'expo-constants';
+import { Platform } from 'react-native';
 
 const getEnvVar = (name: string): string | undefined => {
   if (typeof process !== 'undefined' && process.env?.[name]) {
@@ -39,7 +40,8 @@ export const supabase = createClient(supabaseUrl ?? '', supabaseAnonKey ?? '', {
     persistSession: true,
     storage: AsyncStorage,
     autoRefreshToken: true,
-    detectSessionInUrl: false,
+    // Required on web so password-recovery links (tokens in the URL hash) are picked up
+    detectSessionInUrl: Platform.OS === 'web',
   },
 });
 

@@ -5,6 +5,8 @@ import {View, ActivityIndicator, StyleSheet, TouchableOpacity} from 'react-nativ
 import {AuthContext} from '../contexts/AuthContext';
 import LoginScreen from '../screens/auth/LoginScreen';
 import AdminSignupScreen from '../screens/auth/AdminSignupScreen';
+import ForgotPasswordScreen from '../screens/auth/ForgotPasswordScreen';
+import ResetPasswordScreen from '../screens/auth/ResetPasswordScreen';
 import DashboardScreen from '../screens/dashboard/DashboardScreen';
 import UsersScreen from '../screens/users/UsersScreen';
 import UserDetailScreen from '../screens/users/UserDetailScreen';
@@ -170,7 +172,7 @@ function AdminTabNavigator() {
 }
 
 export function AppNavigator() {
-  const {user, loading} = useContext(AuthContext);
+  const {user, loading, passwordRecovery} = useContext(AuthContext);
 
   if (loading) {
     return (
@@ -191,7 +193,13 @@ export function AppNavigator() {
           fontWeight: 'bold',
         },
       }}>
-      {user ? (
+      {passwordRecovery ? (
+        <Stack.Screen
+          name="ResetPassword"
+          component={ResetPasswordScreen}
+          options={{headerShown: false}}
+        />
+      ) : user ? (
         <>
           <Stack.Screen
             name="Main"
@@ -213,6 +221,11 @@ export function AppNavigator() {
           <Stack.Screen
             name="AdminSignup"
             component={AdminSignupScreen}
+            options={{headerShown: false}}
+          />
+          <Stack.Screen
+            name="ForgotPassword"
+            component={ForgotPasswordScreen}
             options={{headerShown: false}}
           />
         </>

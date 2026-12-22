@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useEffect, useMemo, useState, useContext } from 'react';
+import React, { createContext, useCallback, useEffect, useMemo, useRef, useState, useContext } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { Session as SupabaseSession, User as SupabaseAuthUser } from '@supabase/supabase-js';
 import { supabase } from '../config/supabase';
@@ -19,6 +19,9 @@ interface AuthContextType {
   signup: (userData: SignupData) => Promise<{ success: boolean; message: string }>;
   logout: () => Promise<void>;
   loading: boolean;
+  passwordRecovery: boolean;
+  requestPasswordReset: (email: string) => Promise<void>;
+  confirmPasswordReset: (newPassword: string) => Promise<void>;
 }
 
 interface SignupData {
@@ -37,6 +40,9 @@ export const AuthContext = createContext<AuthContextType>(
     signup: async () => ({ success: false, message: '' }),
     logout: async () => {},
     loading: true,
+    passwordRecovery: false,
+    requestPasswordReset: async () => {},
+    confirmPasswordReset: async () => {},
   })
 );
 
@@ -144,9 +150,27 @@ const buildUserFromProfile = (authUser: SupabaseAuthUser, profile: any | null): 
   };
 };
 
+const isRecoveryUrl = (): boolean => {
+  try {
+    if (typeof window !== 'undefined' && window.location?.hash) {
+      return /[#&]type=recovery(&|$)/.test(window.location.hash);
+    }
+  } catch {
+    // ignore
+  }
+  return false;
+};
+
 export function AuthProvider({ children }: AuthProviderProps) {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
+  const [passwordRecovery, setPasswordRecoveryState] = useState<boolean>(isRecoveryUrl());
+  const passwordRecoveryRef = useRef<boolean>(passwordRecovery);
+
+  const setPasswordRecovery = useCallback((value: boolean) => {
+    passwordRecoveryRef.current = value;
+    setPasswordRecoveryState(value);
+  }, []);
 
   const cacheUser = useCallback(async (value: User | null) => {
     try {
@@ -236,7 +260,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
         const { data } = await supabase.auth.getSession();
         const session = data.session;
 
-        if (session?.user) {
+        if (session?.user && !passwordRecoveryRef.current) {
           await cacheAuthToken(session.access_token ?? null);
           try {
             await syncProfile(session.user);
@@ -244,6 +268,9 @@ export function AuthProvider({ children }: AuthProviderProps) {
             console.warn('[Auth] Failed to sync profile during bootstrap:', syncError);
             await cacheAuthToken(null);
           }
+        } else if (session?.user && passwordRecoveryRef.current) {
+          // Recovery sessions must not log the user in — wait for the password reset form
+          await cacheAuthToken(null);
         } else {
           await cacheAuthToken(null);
           const cached = await AsyncStorage.getItem('userData');
@@ -263,8 +290,23 @@ export function AuthProvider({ children }: AuthProviderProps) {
 
     bootstrap();
 
-    const { data: listener } = supabase.auth.onAuthStateChange(async (_event, session) => {
+    const { data: listener } = supabase.auth.onAuthStateChange(async (event, session) => {
       if (!isMounted) {
+        return;
+      }
+
+      if (event === 'PASSWORD_RECOVERY') {
+        setPasswordRecovery(true);
+        setUser(null);
+        await cacheUser(null);
+        await cacheAuthToken(null);
+        setLoading(false);
+        return;
+      }
+
+      if (passwordRecoveryRef.current) {
+        // Ignore other auth events while the recovery flow is active
+        setLoading(false);
         return;
       }
 
@@ -468,6 +510,57 @@ export function AuthProvider({ children }: AuthProviderProps) {
     [syncProfile]
   );
 
+  const requestPasswordReset = useCallback(async (email: string) => {
+    const trimmedEmail = normalizeEmail(email);
+    if (!trimmedEmail) {
+      throw new Error('Please enter your email address.');
+    }
+
+    const redirectTo = typeof window !== 'undefined' && window.location?.origin
+      ? window.location.origin
+      : undefined;
+
+    const { error } = await supabase.auth.resetPasswordForEmail(trimmedEmail, {
+      ...(redirectTo ? { redirectTo } : {}),
+    });
+
+    if (error) {
+      console.error('❌ Supabase password reset request failed:', error);
+      throw new Error(error.message);
+    }
+  }, []);
+
+  const confirmPasswordReset = useCallback(
+    async (newPassword: string) => {
+      if (!passwordRecoveryRef.current) {
+        throw new Error('No active password recovery session. Please request a new reset link.');
+      }
+
+      const { error } = await supabase.auth.updateUser({ password: newPassword });
+
+      if (error) {
+        console.error('❌ Supabase password update failed:', error);
+        const lowerMessage = error.message.toLowerCase();
+        if (lowerMessage.includes('password should be at least')) {
+          throw new Error('Password is too weak. Use at least 12 characters.');
+        }
+        throw new Error(error.message);
+      }
+
+      // End the recovery session so the user signs in fresh with the new password
+      setPasswordRecovery(false);
+      try {
+        await supabase.auth.signOut();
+      } catch (signOutError) {
+        console.warn('[Auth] signOut after password reset failed:', signOutError);
+      }
+      setUser(null);
+      await cacheUser(null);
+      await cacheAuthToken(null);
+    },
+    [cacheAuthToken, cacheUser, setPasswordRecovery]
+  );
+
   const logout = useCallback(async () => {
     try {
       const { error } = await supabase.auth.signOut();
@@ -492,8 +585,11 @@ export function AuthProvider({ children }: AuthProviderProps) {
       signup,
       logout,
       loading,
+      passwordRecovery,
+      requestPasswordReset,
+      confirmPasswordReset,
     }),
-    [loading, login, loginWithGoogle, logout, signup, user]
+    [loading, login, loginWithGoogle, logout, signup, user, passwordRecovery, requestPasswordReset, confirmPasswordReset]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

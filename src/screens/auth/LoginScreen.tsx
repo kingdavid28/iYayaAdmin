@@ -161,6 +161,14 @@ export default function LoginScreen({navigation}: LoginScreenProps) {
 
               <Button
                 mode="text"
+                onPress={() => navigation.navigate('ForgotPassword')}
+                style={styles.linkButton}
+                disabled={loading}>
+                Forgot password?
+              </Button>
+
+              <Button
+                mode="text"
                 onPress={() => navigation.navigate('AdminSignup')}
                 style={styles.linkButton}
                 disabled={loading}>
