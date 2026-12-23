@@ -161,6 +161,40 @@ const isRecoveryUrl = (): boolean => {
   return false;
 };
 
+// Manually establish a session from recovery-link hash params. supabase-js
+// detectSessionInUrl is unreliable in this hybrid RN/web setup, so we parse
+// the hash ourselves to guarantee the recovery session exists.
+const consumeRecoveryHash = async (): Promise<boolean> => {
+  try {
+    if (typeof window === 'undefined' || !window.location?.hash) {
+      return false;
+    }
+    if (!/[#&]type=recovery(&|$)/.test(window.location.hash)) {
+      return false;
+    }
+    const params = new URLSearchParams(window.location.hash.replace(/^#/, ''));
+    const accessToken = params.get('access_token');
+    const refreshToken = params.get('refresh_token');
+    if (!accessToken || !refreshToken) {
+      return false;
+    }
+    const { error } = await supabase.auth.setSession({
+      access_token: accessToken,
+      refresh_token: refreshToken,
+    });
+    if (error) {
+      console.warn('[Auth] Failed to establish recovery session:', error.message);
+      return false;
+    }
+    // Remove the tokens from the address bar
+    window.history.replaceState(null, '', window.location.pathname + window.location.search);
+    return true;
+  } catch (err) {
+    console.warn('[Auth] consumeRecoveryHash failed:', err);
+    return false;
+  }
+};
+
 export function AuthProvider({ children }: AuthProviderProps) {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
@@ -257,6 +291,18 @@ export function AuthProvider({ children }: AuthProviderProps) {
 
     const bootstrap = async () => {
       try {
+        if (passwordRecoveryRef.current) {
+          // Recovery link landed: establish the session from the URL hash ourselves
+          const established = await consumeRecoveryHash();
+          if (!established) {
+            console.warn('[Auth] Recovery session could not be established; reset link may be expired.');
+          }
+          if (isMounted) {
+            setLoading(false);
+          }
+          return;
+        }
+
         const { data } = await supabase.auth.getSession();
         const session = data.session;
 
