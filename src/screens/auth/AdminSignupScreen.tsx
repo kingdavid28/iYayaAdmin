@@ -14,6 +14,7 @@ import {
   Card,
   SegmentedButtons,
 } from 'react-native-paper';
+import Constants from 'expo-constants';
 import { AuthContext } from '../../contexts/AuthContext';
 
 interface AdminSignupScreenProps {
@@ -27,11 +28,14 @@ interface AdminSignupFormState {
   email: string;
   password: string;
   confirmPassword: string;
+  inviteCode: string;
   role: AdminRole;
 }
 
 // Authorized Super Admin email
 const SUPER_ADMIN_EMAIL = 'reycelrcentino@gmail.com';
+
+const ADMIN_INVITE_CODE = Constants.expoConfig?.extra?.EXPO_PUBLIC_ADMIN_INVITE_CODE || '';
 
 export default function AdminSignupScreen({navigation}: AdminSignupScreenProps) {
   const [formData, setFormData] = useState<AdminSignupFormState>({
@@ -39,6 +43,7 @@ export default function AdminSignupScreen({navigation}: AdminSignupScreenProps) 
     email: '',
     password: '',
     confirmPassword: '',
+    inviteCode: '',
     role: 'admin',
   });
   const [loading, setLoading] = useState(false);
@@ -48,6 +53,12 @@ export default function AdminSignupScreen({navigation}: AdminSignupScreenProps) 
     // Validation
     if (!formData.name || !formData.email || !formData.password || !formData.confirmPassword) {
       Alert.alert('Error', 'Please fill in all fields');
+      return;
+    }
+
+    // Admin registration is invite-only
+    if (!ADMIN_INVITE_CODE || formData.inviteCode.trim() !== ADMIN_INVITE_CODE) {
+      Alert.alert('Invalid invite code', 'Admin accounts can only be created with a valid invite code. Contact the system administrator.');
       return;
     }
 
@@ -185,6 +196,16 @@ export default function AdminSignupScreen({navigation}: AdminSignupScreenProps) 
                   },
                 ]}
                 style={styles.segmentedButtons}
+              />
+
+              <TextInput
+                label="Admin Invite Code"
+                value={formData.inviteCode}
+                onChangeText={(value) => updateFormData('inviteCode', value)}
+                mode="outlined"
+                autoCapitalize="characters"
+                style={styles.input}
+                disabled={loading}
               />
 
               <TextInput

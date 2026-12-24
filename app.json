@@ -68,7 +68,8 @@
       "NODE_ENV": "development",
       "eas": {
         "projectId": "4c499015-5b66-4095-8bd0-da8eba7808ba"
-      }
+      },
+      "EXPO_PUBLIC_ADMIN_INVITE_CODE": "IYAYA-ADMIN-219B64F5"
     }
   }
 }

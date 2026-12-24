@@ -130,7 +130,9 @@ const buildUserFromProfile = (authUser: SupabaseAuthUser, profile: any | null): 
   const resolvedName = nameFromProfile || metadataName || 'Admin User';
   const roleFromProfile = profile?.role as User['role'] | undefined;
   const metadataRole = authUser.user_metadata?.role as User['role'] | undefined;
-  const resolvedRole: User['role'] = roleFromProfile || metadataRole || 'admin';
+  // Fail closed: never default to an admin role. When no role is determinable,
+  // fall back to a non-admin placeholder so the access check blocks the sign-in.
+  const resolvedRole: User['role'] = roleFromProfile || metadataRole || 'parent';
   const statusFromProfile = profile?.status as User['status'] | undefined;
   const profileImage = profile?.profile_image ?? profile?.avatar ?? undefined;
   const createdAt = profile?.created_at ?? authUser.created_at ?? new Date().toISOString();
@@ -232,30 +234,40 @@ export function AuthProvider({ children }: AuthProviderProps) {
           .eq('id', authUser.id)
           .maybeSingle();
 
+        if (error) {
+          // Fail closed: an unreadable profile must never become an admin session
+          console.warn('Failed to load Supabase profile:', error);
+          throw new Error('Unable to verify your admin profile. Please try again.');
+        }
+
         let resolvedProfile = profile ?? null;
 
-        if (!profile && !error) {
-          const payload = {
-            id: authUser.id,
-            email: authUser.email,
-            name: (authUser.user_metadata?.full_name as string | undefined) ?? authUser.email ?? 'Admin User',
-            role: (authUser.user_metadata?.role as User['role'] | undefined) ?? 'admin',
-            status: 'active',
-          };
+        if (!resolvedProfile) {
+          // Auto-provision only for accounts explicitly created through the
+          // admin signup flow (admin role in auth metadata). Anyone else is blocked.
+          const metadataRole = authUser.user_metadata?.role as User['role'] | undefined;
 
-          const { data: insertedProfile, error: insertError } = await supabase
-            .from('users')
-            .insert(payload)
-            .select('*')
-            .single();
+          if (metadataRole && ALLOWED_ADMIN_ROLES.includes(metadataRole)) {
+            const payload = {
+              id: authUser.id,
+              email: authUser.email,
+              name: (authUser.user_metadata?.full_name as string | undefined) ?? authUser.email ?? 'Admin User',
+              role: metadataRole,
+              status: 'active',
+            };
 
-          if (insertError) {
-            console.warn('Failed to create Supabase user profile:', insertError);
-          } else {
+            const { data: insertedProfile, error: insertError } = await supabase
+              .from('users')
+              .insert(payload)
+              .select('*')
+              .single();
+
+            if (insertError) {
+              console.warn('Failed to create Supabase user profile:', insertError);
+              throw new Error('Your admin profile could not be created. Please contact the administrator.');
+            }
             resolvedProfile = insertedProfile;
           }
-        } else if (error) {
-          console.warn('Failed to load Supabase profile:', error);
         }
 
         const normalizedUser = buildUserFromProfile(authUser, resolvedProfile);
@@ -274,6 +286,8 @@ export function AuthProvider({ children }: AuthProviderProps) {
         console.error('❌ Unable to sync Supabase profile:', profileError);
         setUser(null);
         await cacheUser(null);
+        // Rethrow so callers (e.g. login) know the sign-in failed and why
+        throw profileError;
       }
     },
     [cacheUser]
