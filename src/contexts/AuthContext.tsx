@@ -1,7 +1,7 @@
 import React, { createContext, useCallback, useEffect, useMemo, useRef, useState, useContext } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { Session as SupabaseSession, User as SupabaseAuthUser } from '@supabase/supabase-js';
-import { supabase } from '../config/supabase';
+import { supabase, SUPABASE_URL, SUPABASE_ANON_KEY } from '../config/supabase';
 import { User } from '../types';
 
 interface GoogleAuthUserData {
@@ -161,37 +161,29 @@ const isRecoveryUrl = (): boolean => {
   return false;
 };
 
-// Manually establish a session from recovery-link hash params. supabase-js
-// detectSessionInUrl is unreliable in this hybrid RN/web setup, so we parse
-// the hash ourselves to guarantee the recovery session exists.
-const consumeRecoveryHash = async (): Promise<boolean> => {
+// Parse recovery-link hash params ourselves. supabase-js URL/session handling
+// is unreliable in this hybrid RN/web setup, so the access token is extracted
+// directly and used as a bearer token for the password update — no session
+// needs to be established at all.
+const extractRecoveryAccessToken = (): string | null => {
   try {
     if (typeof window === 'undefined' || !window.location?.hash) {
-      return false;
+      return null;
     }
     if (!/[#&]type=recovery(&|$)/.test(window.location.hash)) {
-      return false;
+      return null;
     }
     const params = new URLSearchParams(window.location.hash.replace(/^#/, ''));
     const accessToken = params.get('access_token');
-    const refreshToken = params.get('refresh_token');
-    if (!accessToken || !refreshToken) {
-      return false;
-    }
-    const { error } = await supabase.auth.setSession({
-      access_token: accessToken,
-      refresh_token: refreshToken,
-    });
-    if (error) {
-      console.warn('[Auth] Failed to establish recovery session:', error.message);
-      return false;
+    if (!accessToken) {
+      return null;
     }
     // Remove the tokens from the address bar
     window.history.replaceState(null, '', window.location.pathname + window.location.search);
-    return true;
+    return accessToken;
   } catch (err) {
-    console.warn('[Auth] consumeRecoveryHash failed:', err);
-    return false;
+    console.warn('[Auth] extractRecoveryAccessToken failed:', err);
+    return null;
   }
 };
 
@@ -200,6 +192,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
   const [loading, setLoading] = useState<boolean>(true);
   const [passwordRecovery, setPasswordRecoveryState] = useState<boolean>(isRecoveryUrl());
   const passwordRecoveryRef = useRef<boolean>(passwordRecovery);
+  const recoveryAccessTokenRef = useRef<string | null>(null);
 
   const setPasswordRecovery = useCallback((value: boolean) => {
     passwordRecoveryRef.current = value;
@@ -292,10 +285,10 @@ export function AuthProvider({ children }: AuthProviderProps) {
     const bootstrap = async () => {
       try {
         if (passwordRecoveryRef.current) {
-          // Recovery link landed: establish the session from the URL hash ourselves
-          const established = await consumeRecoveryHash();
-          if (!established) {
-            console.warn('[Auth] Recovery session could not be established; reset link may be expired.');
+          // Recovery link landed: capture the access token from the URL hash
+          recoveryAccessTokenRef.current = extractRecoveryAccessToken();
+          if (!recoveryAccessTokenRef.current) {
+            console.warn('[Auth] Recovery token missing; reset link may be invalid or expired.');
           }
           if (isMounted) {
             setLoading(false);
@@ -582,18 +575,42 @@ export function AuthProvider({ children }: AuthProviderProps) {
         throw new Error('No active password recovery session. Please request a new reset link.');
       }
 
-      const { error } = await supabase.auth.updateUser({ password: newPassword });
-
-      if (error) {
-        console.error('❌ Supabase password update failed:', error);
-        const lowerMessage = error.message.toLowerCase();
-        if (lowerMessage.includes('password should be at least')) {
-          throw new Error('Password is too weak. Use at least 12 characters.');
-        }
-        throw new Error(error.message);
+      const accessToken = recoveryAccessTokenRef.current;
+      if (!accessToken) {
+        throw new Error('This reset link is invalid or has expired. Please request a new one.');
       }
 
-      // End the recovery session so the user signs in fresh with the new password
+      // Update the password directly with the recovery access token — no
+      // supabase session is needed for this one-shot operation.
+      const response = await fetch(`${SUPABASE_URL}/auth/v1/user`, {
+        method: 'PUT',
+        headers: {
+          apikey: SUPABASE_ANON_KEY,
+          Authorization: `Bearer ${accessToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ password: newPassword }),
+      });
+
+      if (!response.ok) {
+        const body = await response.json().catch(() => null);
+        console.error('❌ Supabase password update failed:', response.status, body);
+        const message = (body?.msg || body?.error_description || body?.message || '').toLowerCase();
+
+        if (response.status === 401 || response.status === 403) {
+          throw new Error('This reset link has expired. Please request a new one.');
+        }
+        if (body?.error_code === 'same_password') {
+          throw new Error('New password must be different from your current password.');
+        }
+        if (message.includes('password should be at least') || body?.error_code === 'weak_password') {
+          throw new Error('Password is too weak. Use at least 12 characters.');
+        }
+        throw new Error(body?.msg || body?.message || 'Failed to update password. Please try again.');
+      }
+
+      // Recovery complete — clean up so the user signs in fresh with the new password
+      recoveryAccessTokenRef.current = null;
       setPasswordRecovery(false);
       try {
         await supabase.auth.signOut();

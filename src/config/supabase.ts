@@ -1,7 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createClient } from '@supabase/supabase-js';
 import Constants from 'expo-constants';
-import { Platform } from 'react-native';
 
 const getEnvVar = (name: string): string | undefined => {
   if (typeof process !== 'undefined' && process.env?.[name]) {
@@ -35,13 +34,17 @@ if (!supabaseUrl || !supabaseAnonKey) {
   console.warn('⚠️ Supabase configuration missing. Check EXPO_PUBLIC_SUPABASE_URL and EXPO_PUBLIC_SUPABASE_ANON_KEY.');
 }
 
+export const SUPABASE_URL = supabaseUrl ?? '';
+export const SUPABASE_ANON_KEY = supabaseAnonKey ?? '';
+
 export const supabase = createClient(supabaseUrl ?? '', supabaseAnonKey ?? '', {
   auth: {
     persistSession: true,
     storage: AsyncStorage,
     autoRefreshToken: true,
-    // Required on web so password-recovery links (tokens in the URL hash) are picked up
-    detectSessionInUrl: Platform.OS === 'web',
+    // Recovery-link hashes are parsed manually in AuthContext; keeping this off
+    // avoids double-processing races that can wipe the recovery state.
+    detectSessionInUrl: false,
   },
 });
 
