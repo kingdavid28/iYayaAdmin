@@ -296,6 +296,15 @@ export function AuthProvider({ children }: AuthProviderProps) {
   useEffect(() => {
     let isMounted = true;
 
+    // Safety net: supabase-js auth operations (e.g. refreshing an invalidated
+    // session) can stall; never leave the app stuck on the loading spinner.
+    const loadingTimeout = setTimeout(() => {
+      if (isMounted) {
+        console.warn('[Auth] Bootstrap timed out; showing auth screens.');
+        setLoading(false);
+      }
+    }, 10000);
+
     const bootstrap = async () => {
       try {
         if (passwordRecoveryRef.current) {
@@ -336,6 +345,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
         }
       } finally {
         if (isMounted) {
+          clearTimeout(loadingTimeout);
           setLoading(false);
         }
       }
@@ -381,6 +391,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
 
     return () => {
       isMounted = false;
+      clearTimeout(loadingTimeout);
       listener.subscription.unsubscribe();
     };
   }, [cacheAuthToken, cacheUser, syncProfile]);
