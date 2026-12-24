@@ -2,7 +2,6 @@ import React, {useState, useContext} from 'react';
 import {
   View,
   StyleSheet,
-  Alert,
   KeyboardAvoidingView,
   Platform,
   ScrollView,
@@ -23,26 +22,28 @@ export default function ForgotPasswordScreen({navigation}: ForgotPasswordScreenP
   const [email, setEmail] = useState('');
   const [loading, setLoading] = useState(false);
   const [sent, setSent] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const {requestPasswordReset} = useContext(AuthContext);
 
   const handleResetRequest = async () => {
     if (!email.trim()) {
-      Alert.alert('Missing information', 'Enter your email address to continue.');
+      setErrorMessage('Enter your email address to continue.');
       return;
     }
 
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
-      Alert.alert('Invalid email', 'Please enter a valid email address.');
+      setErrorMessage('Please enter a valid email address.');
       return;
     }
 
+    setErrorMessage(null);
     setLoading(true);
     try {
       await requestPasswordReset(email.trim());
       setSent(true);
     } catch (error: any) {
       const message = typeof error?.message === 'string' ? error.message : 'Failed to send reset email.';
-      Alert.alert('Reset Failed', message);
+      setErrorMessage(message);
     } finally {
       setLoading(false);
     }
@@ -80,6 +81,12 @@ export default function ForgotPasswordScreen({navigation}: ForgotPasswordScreenP
                 </>
               ) : (
                 <>
+                  {errorMessage && (
+                    <Text variant="bodyMedium" style={styles.errorText}>
+                      {errorMessage}
+                    </Text>
+                  )}
+
                   <TextInput
                     label="Email"
                     value={email}
@@ -161,5 +168,10 @@ const styles = StyleSheet.create({
   },
   linkButton: {
     marginTop: 16,
+  },
+  errorText: {
+    color: '#d32f2f',
+    textAlign: 'center',
+    marginBottom: 16,
   },
 });

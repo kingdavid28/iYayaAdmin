@@ -2,7 +2,6 @@ import React, {useState, useContext} from 'react';
 import {
   View,
   StyleSheet,
-  Alert,
   KeyboardAvoidingView,
   Platform,
   ScrollView,
@@ -23,35 +22,33 @@ export default function ResetPasswordScreen({navigation}: ResetPasswordScreenPro
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [loading, setLoading] = useState(false);
+  const [message, setMessage] = useState<{type: 'error' | 'success'; text: string} | null>(null);
   const {confirmPasswordReset} = useContext(AuthContext);
 
   const handleResetPassword = async () => {
     if (!password || !confirmPassword) {
-      Alert.alert('Missing information', 'Enter and confirm your new password.');
+      setMessage({type: 'error', text: 'Enter and confirm your new password.'});
       return;
     }
 
     if (password !== confirmPassword) {
-      Alert.alert('Error', 'Passwords do not match');
+      setMessage({type: 'error', text: 'Passwords do not match'});
       return;
     }
 
     if (password.length < 12) {
-      Alert.alert('Error', 'Password must be at least 12 characters long');
+      setMessage({type: 'error', text: 'Password must be at least 12 characters long'});
       return;
     }
 
+    setMessage(null);
     setLoading(true);
     try {
       await confirmPasswordReset(password);
-      Alert.alert(
-        'Password Updated',
-        'Your password has been reset successfully. Please sign in with your new password.',
-        [{text: 'OK'}]
-      );
+      setMessage({type: 'success', text: 'Password updated successfully. Please sign in with your new password.'});
     } catch (error: any) {
-      const message = typeof error?.message === 'string' ? error.message : 'Failed to reset password.';
-      Alert.alert('Reset Failed', message);
+      const text = typeof error?.message === 'string' ? error.message : 'Failed to reset password.';
+      setMessage({type: 'error', text});
     } finally {
       setLoading(false);
     }
@@ -71,6 +68,14 @@ export default function ResetPasswordScreen({navigation}: ResetPasswordScreenPro
               <Text variant="bodyLarge" style={styles.subtitle}>
                 Enter a new password for your account
               </Text>
+
+              {message && (
+                <Text
+                  variant="bodyMedium"
+                  style={[styles.message, message.type === 'error' ? styles.errorText : styles.successText]}>
+                  {message.text}
+                </Text>
+              )}
 
               <TextInput
                 label="New Password"
@@ -146,5 +151,15 @@ const styles = StyleSheet.create({
   button: {
     marginTop: 16,
     paddingVertical: 8,
+  },
+  message: {
+    textAlign: 'center',
+    marginBottom: 16,
+  },
+  errorText: {
+    color: '#d32f2f',
+  },
+  successText: {
+    color: '#2e7d32',
   },
 });
